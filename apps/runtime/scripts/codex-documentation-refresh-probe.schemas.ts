@@ -21,7 +21,7 @@ export const codexPromptInputSchema = z.array(
 
 export const documentationRefreshProbeResultSchema = z
   .object({
-    skill: z.literal("skod-skills:documentation-refresh-sweeper"),
+    skill: z.literal("skod-skills:documenting-learnings"),
     status: z.literal("drift"),
     checkedFiles: z.array(z.string()).min(2).max(10),
     drift: z
@@ -39,7 +39,7 @@ export const documentationRefreshProbeResultSchema = z
 export const DOCUMENTATION_REFRESH_PROBE_JSON_SCHEMA = {
   type: "object",
   properties: {
-    skill: { type: "string", const: "skod-skills:documentation-refresh-sweeper" },
+    skill: { type: "string", const: "skod-skills:documenting-learnings" },
     status: { type: "string", const: "drift" },
     checkedFiles: {
       type: "array",
