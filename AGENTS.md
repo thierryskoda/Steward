@@ -96,6 +96,7 @@ Before planning, changing, refactoring, or reviewing code, read [the engineering
 - Accepted changes reduce architecture/process drift over time.
 
 <!-- skod-skills:routing:start -->
+
 ## Skill Discovery and Routing
 
 Before acting, check the skill menu (this project's skills and the skod-skills pack). A matching project skill outranks a pack skill. Read the matching skill's SKILL.md completely and follow it; if it has a playbook table, run each playbook the table calls for. If nothing matches, answer directly. If the owner is unclear, check this project's AGENTS.md routing section.
