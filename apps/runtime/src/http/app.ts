@@ -55,9 +55,10 @@ export function createExpressApp(args: {
   app.set("etag", false);
 
   app.use(corsMiddleware);
+  // Assign correlation before parsing so rejected bodies also have a request ID.
+  app.use(requestIdMiddleware());
   app.use(express.json({ limit: BODY_LIMIT }));
   app.use(requestTimeoutMiddleware(REQUEST_TIMEOUT_MS));
-  app.use(requestIdMiddleware());
   app.use(requestLogMiddleware());
 
   app.options("/{*splat}", (req, res) => {

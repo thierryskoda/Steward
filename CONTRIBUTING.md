@@ -57,6 +57,12 @@ pnpm test -- src/core/env.test.ts
 
 Substring arguments such as `env.test` are unreliable and can run the full suite.
 
+### Diagnosing Runtime Requests
+
+Use the runtime response's `X-Request-Id` header to find its corresponding log entries.
+Requests can supply this header, or let the runtime generate an ID. Malformed JSON
+responses also include an ID, so their `INVALID_BODY` warnings can be traced.
+
 ## Project Rules
 
 - Read `AGENTS.md` before larger changes; it is the detailed project contract.
