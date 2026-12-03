@@ -1,6 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { Router } from "express";
 import { describe, expect, it } from "vitest";
+import { ROUTES } from "@steward/contracts/routes";
+import { HealthResponseSchema } from "@steward/contracts/schemas";
 import { createExpressApp, type ICreateExpressAppRouters } from "./app.js";
 import { type IConfigRouteDeps } from "./routes/config.routes.js";
 
@@ -54,6 +56,54 @@ async function close(server: Server): Promise<void> {
 }
 
 describe("createExpressApp", () => {
+  it.each(["malformed-json-request", undefined])(
+    "correlates malformed JSON errors with a request ID (incoming: %s)",
+    async (incomingRequestId) => {
+      const app = createExpressApp({
+        getRuntimeStatus: () => ({
+          pid: process.pid,
+          state: "needs-config",
+          startedAt: Date.now(),
+          lastHeartbeatAt: Date.now(),
+          lastError: null,
+        }),
+        routers: createRouters(),
+        configDeps: createConfigDeps(),
+      });
+      const server = createServer(app);
+
+      try {
+        const port = await listen(server);
+        const headers = new Headers({ "Content-Type": "application/json" });
+        if (incomingRequestId !== undefined) headers.set("X-Request-Id", incomingRequestId);
+        const response = await fetch(`http://127.0.0.1:${port}${ROUTES.CONFIG_UPDATE.path}`, {
+          method: "PATCH",
+          headers,
+          body: '{"ruleSources":',
+        });
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          error: { code: "INVALID_BODY", message: "Invalid JSON body" },
+        });
+        const requestId = response.headers.get("x-request-id");
+        if (incomingRequestId !== undefined) {
+          expect(requestId).toBe(incomingRequestId);
+        } else {
+          expect(requestId).toMatch(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+          );
+        }
+
+        const health = await fetch(`http://127.0.0.1:${port}${ROUTES.HEALTH.path}`);
+        expect(health.status).toBe(200);
+        expect(HealthResponseSchema.parse(await health.json()).ok).toBe(true);
+      } finally {
+        await close(server);
+      }
+    }
+  );
+
   it("starts under Express 5 and handles preflight OPTIONS requests across routes", async () => {
     const app = createExpressApp({
       getRuntimeStatus: () => ({
