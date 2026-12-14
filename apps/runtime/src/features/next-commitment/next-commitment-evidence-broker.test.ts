@@ -64,7 +64,22 @@ function writeTaskManifest(taskCount = 1): void {
 function prepare(paths: string[]): { configPath: string; auditPath: string } {
   writeFileSync(
     join(evidenceDir, "git-state.json"),
-    `${JSON.stringify({ schemaVersion: 1, changedPaths: ["README.md"] })}\n`,
+    `${JSON.stringify({
+      schemaVersion: 1,
+      selectedProjectRoot: "/projects/grocery",
+      headSha: "abc",
+      worktreeHash: "def",
+      changedPaths: [{ path: "README.md", status: "M" }],
+      changedPathsTruncated: false,
+      diffEvidence: [],
+      diffEvidenceTruncated: false,
+      reviewSnapshot: {
+        includedFileCount: 2,
+        includedBytes: 100,
+        excludedCounts: {},
+        truncated: false,
+      },
+    })}\n`,
     "utf8"
   );
   return prepareNextCommitmentEvidenceBroker({
@@ -91,6 +106,59 @@ afterEach(() => {
 });
 
 describe("next commitment evidence broker", () => {
+  it("pages a busy checkout and reads one selected diff without exceeding the response budget", () => {
+    const prepared = prepare(["README.md"]);
+    writeFileSync(
+      join(evidenceDir, "git-state.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        selectedProjectRoot: "/projects/grocery",
+        headSha: "abc",
+        worktreeHash: "def",
+        changedPaths: Array.from({ length: 403 }, (_, index) => ({
+          path: `docs/change-${index}.md`,
+          status: "M",
+        })),
+        changedPathsTruncated: false,
+        diffEvidence: [
+          {
+            path: "docs/change-400.md",
+            status: "M",
+            isUntracked: false,
+            isBinary: false,
+            added: 1,
+            deleted: 1,
+            patch: "x".repeat(100_000),
+          },
+        ],
+        diffEvidenceTruncated: false,
+        reviewSnapshot: {
+          includedFileCount: 403,
+          includedBytes: 100_000,
+          excludedCounts: {},
+          truncated: false,
+        },
+      }),
+      "utf8"
+    );
+    const broker = createNextCommitmentEvidenceBroker(prepared.configPath);
+    try {
+      const state = broker.callTool("read_project_state", { query: "change-400", limit: 10 });
+      expect(state.isError).toBe(false);
+      expect(state.content[0]?.text).toContain("docs/change-400.md");
+      expect(state.content[0]?.text).not.toContain("docs/change-399.md");
+      const diff = broker.callTool("read_project_diff", { path: "docs/change-400.md" });
+      expect(diff.isError).toBe(false);
+      expect(diff.content[0]?.text).toContain('"patchTruncated":true');
+      expect(broker.callTool("read_project_diff", { path: "docs/change-401.md" }).isError).toBe(
+        true
+      );
+    } finally {
+      broker.close();
+    }
+    expect(readNextCommitmentEvidenceAudit(prepared.auditPath).projectStateInspected).toBe(true);
+  });
+
   it("serves only logical bounded evidence and records exactly what it exposes", () => {
     const prepared = prepare(["README.md", "docs/goals.md"]);
     const broker = createNextCommitmentEvidenceBroker(prepared.configPath);

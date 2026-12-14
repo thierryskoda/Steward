@@ -26,6 +26,40 @@ function message(role: "user" | "assistant" | "developer", text: string): string
 }
 
 describe("snapshotRecentProjectTasks", () => {
+  it("keeps the latest exact-project messages when a long turn exceeds the old tail window", async () => {
+    const projectRoot = join(root, "project");
+    const transcriptPath = join(root, "long-task.jsonl");
+    const outputDir = join(root, "snapshots");
+    mkdirSync(projectRoot);
+    mkdirSync(outputDir);
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({ type: "turn_context", payload: { cwd: projectRoot } })}\n` +
+        `${JSON.stringify({ type: "response_item", payload: { type: "function_call_output", output: "x".repeat(3 * 1024 * 1024) } })}\n` +
+        `${message("user", "Choose the next grocery task")}\n` +
+        `${message("assistant", "Finish the Metro freshness check")}\n`,
+      "utf8"
+    );
+
+    const [snapshot] = await snapshotRecentProjectTasks({
+      tasks: [
+        {
+          id: "long-task",
+          title: "Grocery",
+          updatedAt: 1,
+          transcriptPath,
+          transcriptBytes: statSync(transcriptPath).size,
+        },
+      ],
+      projectRoot,
+      outputDir,
+    });
+    const content = readFileSync(snapshot?.snapshotPath ?? "", "utf8");
+    expect(content).toContain("Choose the next grocery task");
+    expect(content).toContain("Finish the Metro freshness check");
+    expect(content).not.toContain('"output":"xxx');
+  });
+
   it("keeps only immutable user and assistant evidence from exact-project turns", async () => {
     const projectRoot = join(root, "project");
     const transcriptPath = join(root, "task.jsonl");

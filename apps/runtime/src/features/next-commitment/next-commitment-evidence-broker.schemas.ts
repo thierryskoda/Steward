@@ -101,6 +101,52 @@ export const SearchProjectFilesArgsSchema = z
   })
   .strict();
 
+export const ReadProjectStateArgsSchema = z
+  .object({
+    query: z.string().min(1).max(200).optional(),
+    cursor: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+
+export const ReadProjectDiffArgsSchema = z.object({ path: SafeRelativePathSchema }).strict();
+
+export const NextCommitmentGitStateSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    selectedProjectRoot: z.string(),
+    headSha: z.string(),
+    worktreeHash: z.string(),
+    changedPaths: z.array(
+      z.object({
+        path: SafeRelativePathSchema,
+        status: z.string(),
+        renameFrom: z.string().optional(),
+      })
+    ),
+    changedPathsTruncated: z.boolean(),
+    diffEvidence: z.array(
+      z.object({
+        path: SafeRelativePathSchema,
+        status: z.string(),
+        isUntracked: z.boolean(),
+        isBinary: z.boolean(),
+        added: z.number(),
+        deleted: z.number(),
+        patch: z.string().nullable(),
+        patchTruncated: z.boolean().optional(),
+      })
+    ),
+    diffEvidenceTruncated: z.boolean(),
+    reviewSnapshot: z.object({
+      includedFileCount: z.number(),
+      includedBytes: z.number(),
+      excludedCounts: z.record(z.number()),
+      truncated: z.boolean(),
+    }),
+  })
+  .strict();
+
 export const ReadRecentTaskArgsSchema = z
   .object({
     taskId: z.string().min(1).max(256),
@@ -113,6 +159,7 @@ export type INextCommitmentEvidenceBrokerConfig = z.infer<
   typeof NextCommitmentEvidenceBrokerConfigSchema
 >;
 export type INextCommitmentTaskManifest = z.infer<typeof NextCommitmentTaskManifestSchema>;
+export type INextCommitmentGitState = z.infer<typeof NextCommitmentGitStateSchema>;
 export type INextCommitmentEvidenceAuditEntry = z.infer<
   typeof NextCommitmentEvidenceAuditEntrySchema
 >;

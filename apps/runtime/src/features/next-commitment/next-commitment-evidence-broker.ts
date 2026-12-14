@@ -25,14 +25,18 @@ import {
   McpInitializeParamsSchema,
   McpRequestSchema,
   McpToolCallParamsSchema,
+  NextCommitmentGitStateSchema,
   NextCommitmentEvidenceAuditEntrySchema,
   NextCommitmentEvidenceBrokerConfigSchema,
   NextCommitmentTaskManifestSchema,
   ReadProjectFileArgsSchema,
+  ReadProjectDiffArgsSchema,
+  ReadProjectStateArgsSchema,
   ReadRecentTaskArgsSchema,
   SearchProjectFilesArgsSchema,
   type INextCommitmentEvidenceAuditEntry,
   type INextCommitmentTaskManifest,
+  type INextCommitmentGitState,
 } from "./next-commitment-evidence-broker.schemas.js";
 
 const REVIEW_EVIDENCE_DIR = ".steward-review-evidence";
@@ -59,6 +63,7 @@ export const NEXT_COMMITMENT_EVIDENCE_TOOL_NAMES = [
   "read_project_file",
   "search_project_files",
   "read_project_state",
+  "read_project_diff",
   "list_recent_tasks",
   "read_recent_task",
 ] as const;
@@ -86,7 +91,7 @@ type ILoadedTask = INextCommitmentTaskManifest["tasks"][number] & { content: str
 
 type IBrokerState = {
   projectFiles: ReadonlyMap<string, string>;
-  gitState: string;
+  gitState: INextCommitmentGitState;
   taskManifest: INextCommitmentTaskManifest;
   tasks: ReadonlyMap<string, ILoadedTask>;
   auditFd: number;
@@ -170,8 +175,28 @@ const TOOL_DEFINITIONS: IToolDefinition[] = [
   {
     name: "read_project_state",
     description:
-      "Read host-captured Git status/diff metadata for the selected project. This is cited as project path '.'.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "Page through host-captured changed paths and snapshot metadata. Use query to narrow paths, then read_project_diff for one exact changed path. Cite as project path '.'.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 200 },
+        cursor: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: "read_project_diff",
+    description:
+      "Read the bounded Git diff for one exact changed path from the host snapshot. Cite as project path '.'.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string" } },
+      required: ["path"],
+      additionalProperties: false,
+    },
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
@@ -340,14 +365,9 @@ function loadBrokerState(configPath: string): IBrokerState {
   ) {
     throw new Error("broker_evidence_path_outside_directory");
   }
-  const gitState = decodeUtf8(
-    readRegularFile({
-      root: evidenceDir,
-      relativePath: config.gitStateFile,
-      maxBytes: MAX_EVIDENCE_FILE_BYTES,
-    })
+  const gitState = NextCommitmentGitStateSchema.parse(
+    readJsonFile(gitStatePath, MAX_EVIDENCE_FILE_BYTES)
   );
-  JSON.parse(gitState);
   const taskManifest = NextCommitmentTaskManifestSchema.parse(
     readJsonFile(taskManifestPath, MAX_EVIDENCE_FILE_BYTES)
   );
@@ -537,14 +557,61 @@ function searchProjectFiles(
 }
 
 function readProjectState(state: IBrokerState, rawArgs: Record<string, unknown>): IToolCallResult {
-  z.object({}).strict().parse(rawArgs);
+  const args = ReadProjectStateArgsSchema.parse(rawArgs);
   if (
     !state.projectStateExposed &&
     state.exposedProjectPaths.size >= MAX_PROJECT_LOCATORS_EXPOSED
   ) {
     return errorResult("Project evidence limit reached; decide from the files already inspected.");
   }
-  const result = successfulResult(state, JSON.parse(state.gitState));
+  const query = args.query?.toLowerCase();
+  const matchingPaths =
+    query === undefined
+      ? state.gitState.changedPaths
+      : state.gitState.changedPaths.filter((entry) => entry.path.toLowerCase().includes(query));
+  const cursor = args.cursor ?? 0;
+  const limit = args.limit ?? 100;
+  const result = successfulResult(state, {
+    schemaVersion: state.gitState.schemaVersion,
+    selectedProjectRoot: state.gitState.selectedProjectRoot,
+    headSha: state.gitState.headSha,
+    worktreeHash: state.gitState.worktreeHash,
+    changedPaths: matchingPaths.slice(cursor, cursor + limit),
+    nextCursor: cursor + limit < matchingPaths.length ? cursor + limit : null,
+    totalMatchingPaths: matchingPaths.length,
+    changedPathsTruncated: state.gitState.changedPathsTruncated,
+    diffEvidenceTruncated: state.gitState.diffEvidenceTruncated,
+    reviewSnapshot: state.gitState.reviewSnapshot,
+  });
+  if (!result.isError && !state.projectStateExposed) {
+    state.projectStateExposed = true;
+    appendAudit(state, { kind: "project-state" });
+  }
+  return result;
+}
+
+function readProjectDiff(state: IBrokerState, rawArgs: Record<string, unknown>): IToolCallResult {
+  const args = ReadProjectDiffArgsSchema.parse(rawArgs);
+  if (!isSafeRelativePath(args.path))
+    return errorResult("Path must be a safe project-relative path.");
+  if (!state.gitState.changedPaths.some((entry) => entry.path === args.path)) {
+    return errorResult("Path is not in the captured Git state.");
+  }
+  if (
+    !state.projectStateExposed &&
+    state.exposedProjectPaths.size >= MAX_PROJECT_LOCATORS_EXPOSED
+  ) {
+    return errorResult("Project evidence limit reached; decide from the files already inspected.");
+  }
+  const diff = state.gitState.diffEvidence.find((entry) => entry.path === args.path);
+  if (diff === undefined) return errorResult("No bounded diff was captured for this path.");
+  const patch = diff.patch?.slice(0, MAX_TOOL_RESPONSE_CHARS / 2) ?? null;
+  const result = successfulResult(state, {
+    ...diff,
+    patch,
+    patchTruncated:
+      diff.patchTruncated === true || (diff.patch !== null && patch?.length !== diff.patch.length),
+  });
   if (!result.isError && !state.projectStateExposed) {
     state.projectStateExposed = true;
     appendAudit(state, { kind: "project-state" });
@@ -606,6 +673,7 @@ export function createNextCommitmentEvidenceBroker(
         if (name === "read_project_file") return readProjectFile(state, args);
         if (name === "search_project_files") return searchProjectFiles(state, args);
         if (name === "read_project_state") return readProjectState(state, args);
+        if (name === "read_project_diff") return readProjectDiff(state, args);
         if (name === "list_recent_tasks") return listRecentTasks(state, args);
         if (name === "read_recent_task") return readRecentTask(state, args);
         return errorResult("Unknown evidence tool.");

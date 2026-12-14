@@ -9,7 +9,6 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import type { IRecentProjectTask } from "./recent-project-tasks.js";
 
-const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 const MAX_MESSAGE_TEXT_BYTES = 128 * 1024;
 
@@ -95,7 +94,6 @@ async function snapshotTask(args: {
   outputDir: string;
 }): Promise<IRecentProjectTaskSnapshot> {
   const sourceBytes = statSync(args.task.transcriptPath).size;
-  const sourceStart = Math.max(0, sourceBytes - MAX_SOURCE_BYTES);
   const snapshotName = `task-${args.taskIndex + 1}-${createHash("sha256")
     .update(args.task.id)
     .digest("hex")
@@ -103,21 +101,15 @@ async function snapshotTask(args: {
   const snapshotPath = resolve(args.outputDir, snapshotName);
   const lines: string[] = [];
   let currentBytes = 0;
-  let sourceTruncated = sourceStart > 0;
-  let matchesProject = sourceStart === 0;
-  let skipPartialFirstLine = sourceStart > 0;
+  let sourceTruncated = false;
+  let matchesProject = true;
 
   const input = createReadStream(args.task.transcriptPath, {
     encoding: "utf8",
-    start: sourceStart,
     end: sourceBytes - 1,
   });
   const reader = createInterface({ input, crlfDelay: Infinity });
   for await (const line of reader) {
-    if (skipPartialFirstLine) {
-      skipPartialFirstLine = false;
-      continue;
-    }
     const parsed = parseJsonLine(line);
     if (parsed === null) continue;
     const turnContext = TurnContextLineSchema.safeParse(parsed);
