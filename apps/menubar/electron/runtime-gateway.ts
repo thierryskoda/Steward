@@ -10,6 +10,8 @@ import {
   DocumentationRefreshStatusResponseSchema,
   NextCommitmentRunResponseSchema,
   NextCommitmentStatusResponseSchema,
+  CandidateRunSchema,
+  CandidateRunsResponseSchema,
   type ICtoItem,
   type IConfigResponse,
   type IRuntimeStatusResponse,
@@ -17,6 +19,8 @@ import {
   type IDocumentationRefreshStatusResponse,
   type INextCommitmentRunResponse,
   type INextCommitmentStatusResponse,
+  type ICandidateRun,
+  type ICandidateRunsResponse,
   type IInboxFindingItem,
   type IInitializeConfigBody,
   type IInboxRuleItem,
@@ -401,6 +405,39 @@ export async function startNextCommitmentRun(
     timeoutMs: undefined,
     responseSchema: NextCommitmentRunResponseSchema,
     fallbackMessage: "Starting next commitment review failed",
+  });
+}
+
+export async function listCandidateRuns(
+  connection: IConnection,
+  requestId?: string
+): Promise<ICandidateRunsResponse> {
+  const response = await safeFetchJson({
+    connection,
+    path: ROUTES.CANDIDATE_RUNS_LIST.path,
+    method: "GET",
+    requestId,
+    responseSchema: CandidateRunsResponseSchema,
+    fallbackMessage: "Candidate history fetch failed",
+  });
+  if (response === null) throw new Error("Candidate history response was unexpectedly empty");
+  return response;
+}
+
+export async function startCandidateRun(
+  connection: IConnection,
+  commitmentRunId: string,
+  requestId?: string
+): Promise<ICandidateRun> {
+  return safeFetchJsonWithBody({
+    connection,
+    path: ROUTES.CANDIDATE_RUNS_START.path,
+    method: "POST",
+    body: JSON.stringify({ commitmentRunId }),
+    requestId,
+    timeoutMs: undefined,
+    responseSchema: CandidateRunSchema,
+    fallbackMessage: "Starting code candidate failed",
   });
 }
 

@@ -12,6 +12,8 @@
     "agent-cli-contract": "tsx scripts/codex-cli-contract.ts",
     "agent-cli-probe": "tsx scripts/codex-documentation-refresh-probe.ts",
     "agent-cli-probe:next-commitment": "tsx scripts/codex-next-commitment-probe.ts",
+    "goal-loop": "node --import tsx scripts/goal-loop.ts",
+    "goal-loop:grocery": "node --import tsx scripts/grocery-goal-loop.ts",
     "e2e:documentation-live": "tsx scripts/e2e-documentation-refresh-judge.ts",
     "cursor-agent-cli-contract": "tsx scripts/agent-cli-contract.ts",
     "cursor-agent-cli-probe": "tsx scripts/experiments/agent-cli-probe.ts",

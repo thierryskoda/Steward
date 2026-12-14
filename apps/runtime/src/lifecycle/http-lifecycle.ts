@@ -24,6 +24,10 @@ import {
   nextCommitmentRoutes,
   type INextCommitmentRouteDeps,
 } from "../http/routes/next-commitment.routes.js";
+import {
+  candidateRunsRoutes,
+  type ICandidateRunsRouteDeps,
+} from "../http/routes/candidate-runs.routes.js";
 import { writeEndpointFile } from "../core/endpoint-file.js";
 import { registerRuntime, heartbeatRuntime } from "../core/runtime-registry.js";
 import { RUNTIME_LIFECYCLE_HEARTBEAT, HTTP_SERVER_LISTENING } from "../core/runtime-log-events.js";
@@ -44,7 +48,8 @@ export function startHttpServer(
   serverDeps: IHttpServerDeps,
   scanningDeps: IScanningRouteDeps,
   documentationRefreshDeps: IDocumentationRefreshRouteDeps,
-  nextCommitmentDeps: INextCommitmentRouteDeps
+  nextCommitmentDeps: INextCommitmentRouteDeps,
+  candidateRunsDeps: ICandidateRunsRouteDeps
 ): ReturnType<typeof createHttpServer> {
   const cleanupRef = { current: null as (() => void) | null };
   const runtimeRouter = runtimeRoutes({
@@ -58,6 +63,7 @@ export function startHttpServer(
   const scanningRouter = scanningRoutes(scanningDeps);
   const documentationRefreshRouter = documentationRefreshRoutes(documentationRefreshDeps);
   const nextCommitmentRouter = nextCommitmentRoutes(nextCommitmentDeps);
+  const candidateRunsRouter = candidateRunsRoutes(candidateRunsDeps);
   const app = createExpressApp({
     getRuntimeStatus: getRuntimeState,
     routers: {
@@ -69,6 +75,7 @@ export function startHttpServer(
       scanningRouter,
       documentationRefreshRouter,
       nextCommitmentRouter,
+      candidateRunsRouter,
     },
     configDeps,
   });

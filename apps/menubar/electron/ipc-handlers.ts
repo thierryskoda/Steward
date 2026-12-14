@@ -257,6 +257,25 @@ export function registerIpcHandlers(args: {
       );
     }
   );
+  registerIpcHandler("list_candidate_runs", (_event, projectRoot: string, requestId?: string) => {
+    if (projectRoot !== hostController.getSelectedProjectRoot()) {
+      throw new Error("Project selection changed. Refresh code candidates.");
+    }
+    const conn = getConnection(projectRoot);
+    if (!conn) throw new Error("The selected project is not running.");
+    return gateway.listCandidateRuns(conn, requestId);
+  });
+  registerIpcHandler(
+    "start_candidate_run",
+    (_event, commitmentRunId: unknown, requestId?: string) => {
+      if (typeof commitmentRunId !== "string") throw new Error("Expected a recommendation id.");
+      const projectRoot = hostController.getSelectedProjectRoot();
+      if (!projectRoot) throw new Error("Select a project to start a code candidate.");
+      const conn = getConnection(projectRoot);
+      if (!conn) throw new Error("The selected project is not running.");
+      return gateway.startCandidateRun(conn, commitmentRunId, requestId);
+    }
+  );
   registerIpcHandler("get_rules_snapshot", (_event, projectRoot: string, requestId?: string) => {
     const conn = getConnection(projectRoot);
     if (!conn) throw new Error("No connection for project root: " + projectRoot);

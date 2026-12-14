@@ -18,6 +18,8 @@ import {
   useDocumentationRefreshStatusQuery,
   useNextCommitmentQuery,
   useStartNextCommitmentMutation,
+  useCandidateRunsQuery,
+  useStartCandidateRunMutation,
   useLogsDirQuery,
   useRulesSnapshotQuery,
   useListProjectsQuery,
@@ -41,6 +43,7 @@ import type {
   IDocumentationRefreshStatusResponse,
   INextCommitmentResult,
   INextCommitmentStatusResponse,
+  ICandidateRun,
   IRulesSnapshotCategoryEntry,
   IUpdateConfigBody,
 } from "@steward/contracts/schemas";
@@ -129,6 +132,8 @@ export function SettingsPanel(): JSX.Element {
   const documentationStatusQuery = useDocumentationRefreshStatusQuery();
   const nextCommitmentQuery = useNextCommitmentQuery();
   const startNextCommitmentMutation = useStartNextCommitmentMutation();
+  const candidateRunsQuery = useCandidateRunsQuery();
+  const startCandidateRunMutation = useStartCandidateRunMutation();
   const selectedProjInList = projects.find((p) => p.projectRoot === selectedRoot);
   const defaultScanningStatus =
     selectedProjInList?.status === "running" ? ("active" as const) : ("paused" as const);
@@ -220,6 +225,20 @@ export function SettingsPanel(): JSX.Element {
               startNextCommitmentMutation.variables === proj.projectRoot
             }
             onStartNextCommitment={() => startNextCommitmentMutation.mutate(proj.projectRoot)}
+            candidateRuns={
+              proj.projectRoot === selectedRoot ? candidateRunsQuery.data?.runs : undefined
+            }
+            candidateRunsError={proj.projectRoot === selectedRoot && candidateRunsQuery.isError}
+            isStartingCandidate={startCandidateRunMutation.isPending}
+            candidateStartError={
+              startCandidateRunMutation.isError ? startCandidateRunMutation.error.message : null
+            }
+            onStartCandidate={(commitmentRunId) =>
+              startCandidateRunMutation.mutate({
+                projectRoot: proj.projectRoot,
+                commitmentRunId,
+              })
+            }
             repoConfig={proj.projectRoot === selectedRoot ? repoConfig : null}
             configPending={proj.projectRoot === selectedRoot ? configPending : false}
             configError={proj.projectRoot === selectedRoot ? configError : false}
@@ -402,6 +421,11 @@ function ProjectSettingsCard(args: {
   isStartingNextCommitment: boolean;
   nextCommitmentStartError: boolean;
   onStartNextCommitment: () => void;
+  candidateRuns: ICandidateRun[] | undefined;
+  candidateRunsError: boolean;
+  isStartingCandidate: boolean;
+  candidateStartError: string | null;
+  onStartCandidate: (commitmentRunId: string) => void;
   cliProvider: IAgentCliProvider | undefined;
   cliProviderPending: boolean;
   cliProviderError: boolean;
@@ -555,6 +579,16 @@ function ProjectSettingsCard(args: {
                 }
                 return startNextCommitmentInCodex(args.nextCommitment.runId).then(() => undefined);
               }}
+            />
+            <CandidateRunsRow
+              recommendationRunId={
+                args.nextCommitment?.status === "recommendation" ? args.nextCommitment.runId : null
+              }
+              runs={args.candidateRuns}
+              isError={args.candidateRunsError}
+              isStarting={args.isStartingCandidate}
+              startError={args.candidateStartError}
+              onStart={args.onStartCandidate}
             />
             {args.proj.status === "stopped" ? null : args.configPending &&
               args.repoConfig == null ? (
@@ -800,6 +834,102 @@ function formatNextCommitmentTime(value: number | null): string | null {
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(value))}`;
+}
+
+function CandidateRunsRow(args: {
+  recommendationRunId: string | null;
+  runs: ICandidateRun[] | undefined;
+  isError: boolean;
+  isStarting: boolean;
+  startError: string | null;
+  onStart: (commitmentRunId: string) => void;
+}): JSX.Element {
+  const active =
+    args.runs?.some((run) => run.status === "queued" || run.status === "running") ?? false;
+  const builtFromCurrentRecommendation =
+    args.runs?.some(
+      (run) => run.commitmentRunId === args.recommendationRunId && run.status === "candidate"
+    ) ?? false;
+  return (
+    <div className="border-b border-zinc-200 py-5 dark:border-zinc-800">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">
+            Code candidates
+          </p>
+          <p className="mt-1 text-[13px] text-zinc-600 dark:text-zinc-300">
+            Build one small part of the current recommendation. Steward verifies it and leaves edits
+            uncommitted for review.
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={
+            args.recommendationRunId === null ||
+            active ||
+            args.isStarting ||
+            builtFromCurrentRecommendation
+          }
+          onClick={() => {
+            if (args.recommendationRunId !== null) args.onStart(args.recommendationRunId);
+          }}
+        >
+          {active || args.isStarting
+            ? "Building…"
+            : builtFromCurrentRecommendation
+              ? "Candidate ready"
+              : "Build code candidate"}
+        </Button>
+      </div>
+      {args.startError ? (
+        <p className="mt-2 text-[13px] text-red-700 dark:text-red-300" role="alert">
+          {args.startError}
+        </p>
+      ) : null}
+      {args.isError ? (
+        <p className="mt-2 text-[13px] text-red-700 dark:text-red-300">
+          Candidate history is unavailable.
+        </p>
+      ) : null}
+      {args.runs?.map((run) => {
+        const duration =
+          run.startedAt !== null && run.completedAt !== null
+            ? `${Math.round((run.completedAt - run.startedAt) / 1_000)}s`
+            : null;
+        return (
+          <div
+            key={run.id}
+            className="mt-3 rounded-xl border border-zinc-200 p-3 text-[13px] dark:border-zinc-800"
+          >
+            <p className="font-medium text-zinc-900 dark:text-zinc-100">{run.commitmentTitle}</p>
+            <p className="mt-1 text-zinc-600 dark:text-zinc-300">
+              {run.status} · {run.codexCalls} AI calls{duration ? ` · ${duration}` : ""}
+            </p>
+            {run.result?.status === "candidate" ? (
+              <>
+                <p className="mt-2 text-zinc-700 dark:text-zinc-200">{run.result.reason}</p>
+                <p className="mt-1 text-zinc-600 dark:text-zinc-300">
+                  Changed: {run.result.changedPaths.join(", ")}. {run.result.verificationSummary}
+                </p>
+                <details className="mt-2">
+                  <summary className="cursor-pointer font-medium">Review patch</summary>
+                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-zinc-100 p-3 text-[11px] dark:bg-zinc-900">
+                    {run.result.patch}
+                  </pre>
+                </details>
+              </>
+            ) : run.result ? (
+              <p className="mt-2 text-zinc-600 dark:text-zinc-300">{run.result.reason}</p>
+            ) : run.stopReason ? (
+              <p className="mt-2 text-zinc-600 dark:text-zinc-300">{run.stopReason}</p>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function NextCommitmentRow(args: {

@@ -16,6 +16,7 @@ function createRouters(): ICreateExpressAppRouters {
     scanningRouter: Router(),
     documentationRefreshRouter: Router(),
     nextCommitmentRouter: Router(),
+    candidateRunsRouter: Router(),
   };
 }
 

@@ -10,9 +10,32 @@ import { selectCodexCliCommand } from "@steward/contracts/runtime-defaults";
 import { DEFAULT_LLM_MODEL } from "./llm-defaults.js";
 import {
   assertCodexCliCompatibility,
+  buildGoalLoopCodexSpawnEnv,
   buildProjectIsolatedCodexSpawnEnv,
   buildCodexCliArgs,
 } from "./codex-cli-process-runner.js";
+
+const goalLoopDisabledFeatures = [
+  "memories",
+  "plugins",
+  "apps",
+  "multi_agent",
+  "hooks",
+  "remote_plugin",
+  "plugin_sharing",
+  "skill_mcp_dependency_install",
+  "browser_use",
+  "browser_use_external",
+  "browser_use_full_cdp_access",
+  "computer_use",
+  "image_generation",
+  "in_app_browser",
+  "chronicle",
+  "goals",
+  "workspace_dependencies",
+  "tool_suggest",
+  "shell_snapshot",
+];
 
 describe("buildCodexCliArgs", () => {
   it("builds a read-only non-interactive command for structured ask runs", () => {
@@ -208,6 +231,103 @@ describe("buildCodexCliArgs", () => {
       /cannot resume/i
     );
   });
+
+  it("builds an ephemeral read-only goal-loop selector without MCP or sandbox bypass", () => {
+    const { spawnArgs, logArgs } = buildCodexCliArgs({
+      prompt: "select the next task",
+      model: DEFAULT_LLM_MODEL,
+      workspace: "/tmp/ws",
+      executionMode: "ask",
+      resumeSessionId: undefined,
+      outputSchemaPath: "/tmp/ws/.steward/tmp/runs/request/output.schema.json",
+      securityMode: "goal-loop",
+    });
+
+    const expectedArgs = [
+      "--cd",
+      "/tmp/ws",
+      "--sandbox",
+      "read-only",
+      ...goalLoopDisabledFeatures.flatMap((feature) => ["--disable", feature]),
+      "--ask-for-approval",
+      "never",
+      "exec",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "--json",
+      "--output-schema",
+      "/tmp/ws/.steward/tmp/runs/request/output.schema.json",
+    ];
+    assert.deepStrictEqual(spawnArgs, [...expectedArgs, "select the next task"]);
+    assert.deepStrictEqual(logArgs, [...expectedArgs, "<redacted>"]);
+    assert.ok(!spawnArgs.includes("resume"));
+    assert.ok(!spawnArgs.includes("--skip-git-repo-check"));
+    assert.ok(!spawnArgs.includes("--dangerously-bypass-approvals-and-sandbox"));
+    assert.ok(!spawnArgs.some((value) => value.startsWith("mcp_servers.")));
+  });
+
+  it("builds an ephemeral workspace-write goal-loop implementer", () => {
+    const { spawnArgs } = buildCodexCliArgs({
+      prompt: "implement the selected task",
+      model: DEFAULT_LLM_MODEL,
+      workspace: "/tmp/ws",
+      executionMode: "force",
+      resumeSessionId: undefined,
+      outputSchemaPath: undefined,
+      securityMode: "goal-loop",
+    });
+
+    assert.deepStrictEqual(spawnArgs, [
+      "--cd",
+      "/tmp/ws",
+      "--sandbox",
+      "workspace-write",
+      ...goalLoopDisabledFeatures.flatMap((feature) => ["--disable", feature]),
+      "--ask-for-approval",
+      "never",
+      "exec",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "--json",
+      "implement the selected task",
+    ]);
+  });
+
+  it("rejects session resumption and MCP mounting for goal-loop runs", () => {
+    const input = {
+      prompt: "continue",
+      model: DEFAULT_LLM_MODEL,
+      workspace: "/tmp/ws",
+      executionMode: "ask" as const,
+      resumeSessionId: undefined,
+      outputSchemaPath: undefined,
+      securityMode: "goal-loop" as const,
+    };
+    assert.throws(
+      () =>
+        buildCodexCliArgs({
+          ...input,
+          resumeSessionId: "0199a213-81c0-7800-8aa1-bbab2a035a53",
+        }),
+      /cannot resume/i
+    );
+    assert.throws(
+      () =>
+        buildCodexCliArgs({
+          ...input,
+          readOnlyMcpServer: {
+            name: "stewardEvidence",
+            command: process.execPath,
+            args: ["/app/evidence-broker.js", "/tmp/ws/evidence-broker.json"],
+            cwd: "/tmp/ws",
+            enabledTools: ["read_project_file"],
+          },
+        }),
+      /cannot mount an MCP server/i
+    );
+  });
 });
 
 describe("buildProjectIsolatedCodexSpawnEnv", () => {
@@ -247,6 +367,47 @@ describe("buildProjectIsolatedCodexSpawnEnv", () => {
       TMP: "/tmp/ws/.steward/tmp/runs/request",
       TEMP: "/tmp/ws/.steward/tmp/runs/request",
     });
+  });
+});
+
+describe("buildGoalLoopCodexSpawnEnv", () => {
+  it("keeps Codex sign-in paths and run temp while dropping unrelated process secrets", () => {
+    const spawnEnv = buildGoalLoopCodexSpawnEnv({
+      sourceEnv: {
+        PATH: "/usr/bin:/bin",
+        HOME: "/Users/tester",
+        CODEX_HOME: "/Users/tester/.codex",
+        TMPDIR: "/stale/tmp",
+        CTO_AGENT_TMP_DIR: "/stale/run-dir",
+        OPENAI_API_KEY: "must-not-leak",
+        CODEX_API_KEY: "must-not-leak",
+        AWS_SECRET_ACCESS_KEY: "must-not-leak",
+        DATABASE_URL: "must-not-leak",
+        NODE_OPTIONS: "--require /tmp/malicious.js",
+      },
+      agentTmpDir: "/tmp/ws/.steward/tmp/runs/request",
+    });
+
+    assert.deepStrictEqual(spawnEnv, {
+      PATH: "/usr/bin:/bin",
+      HOME: "/Users/tester",
+      CODEX_HOME: "/Users/tester/.codex",
+      CTO_AGENT_TMP_DIR: "/tmp/ws/.steward/tmp/runs/request",
+      TMPDIR: "/tmp/ws/.steward/tmp/runs/request",
+      TMP: "/tmp/ws/.steward/tmp/runs/request",
+      TEMP: "/tmp/ws/.steward/tmp/runs/request",
+    });
+  });
+
+  it("uses HOME for the default Codex sign-in when CODEX_HOME is unset", () => {
+    const spawnEnv = buildGoalLoopCodexSpawnEnv({
+      sourceEnv: { PATH: "/usr/bin:/bin", HOME: "/Users/tester" },
+      agentTmpDir: "/tmp/run",
+    });
+
+    assert.strictEqual(spawnEnv.HOME, "/Users/tester");
+    assert.strictEqual(spawnEnv.CODEX_HOME, undefined);
+    assert.strictEqual(spawnEnv.CTO_AGENT_TMP_DIR, "/tmp/run");
   });
 });
 
@@ -388,6 +549,51 @@ describe("assertCodexCliCompatibility", () => {
         ]);
         return true;
       }
+    );
+  });
+
+  it("requires supported sandbox, feature disabling, and ephemeral flags for goal-loop runs", () => {
+    assert.throws(
+      () =>
+        assertCodexCliCompatibility({
+          command: "/old/codex",
+          securityMode: "goal-loop",
+          version: successfulProbe,
+          rootHelp: {
+            ...successfulProbe,
+            stdout: "--ask-for-approval <APPROVAL_POLICY>",
+          },
+          execHelp: {
+            ...successfulProbe,
+            stdout: "--json --output-schema <FILE>",
+          },
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.deepStrictEqual(error.context.missingCapabilities, [
+          "--sandbox",
+          "--disable",
+          "--ephemeral",
+          "--ignore-user-config",
+          "--ignore-rules",
+        ]);
+        return true;
+      }
+    );
+    assert.doesNotThrow(() =>
+      assertCodexCliCompatibility({
+        command: "/current/codex",
+        securityMode: "goal-loop",
+        version: successfulProbe,
+        rootHelp: {
+          ...successfulProbe,
+          stdout: "--sandbox --disable --ask-for-approval <APPROVAL_POLICY>",
+        },
+        execHelp: {
+          ...successfulProbe,
+          stdout: "--json --output-schema --ephemeral --ignore-user-config --ignore-rules",
+        },
+      })
     );
   });
 });

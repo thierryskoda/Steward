@@ -7,6 +7,8 @@ import type {
   IDocumentationRefreshStatusResponse,
   INextCommitmentRunResponse,
   INextCommitmentStatusResponse,
+  ICandidateRun,
+  ICandidateRunsResponse,
   IInboxFindingItem,
   IInitializeConfigBody,
   IInboxRuleItem,
@@ -74,6 +76,8 @@ export type ICtoBridge = {
     requestId?: string
   ) => Promise<INextCommitmentRunResponse>;
   startNextCommitmentInCodex: (runId: string, requestId?: string) => Promise<ICodexTaskSubmission>;
+  listCandidateRuns: (projectRoot: string, requestId?: string) => Promise<ICandidateRunsResponse>;
+  startCandidateRun: (commitmentRunId: string, requestId?: string) => Promise<ICandidateRun>;
   getRulesSnapshot: (projectRoot: string, requestId?: string) => Promise<IRulesSnapshotResponse>;
   getConfig: (projectRoot: string, requestId?: string) => Promise<IConfigResponse | null>;
   updateConfig: (

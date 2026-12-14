@@ -1,6 +1,7 @@
 import { STATUS } from "@steward/contracts/schemas";
 import { getProjectRoot } from "../../core/project-root.js";
 import { getRuntimeLogger } from "../../core/logger.js";
+import { tryAcquireProjectMutation } from "../../core/project-mutation-gate.js";
 import { getActionableCategories } from "./category-registry.js";
 import { listApprovedFindingsForCategory, transitionFindingStatus } from "./categories-store.js";
 import {
@@ -24,30 +25,36 @@ async function runFindingImplementationWorker(args: {
   for (const category of getActionableCategories()) {
     const approved = listApprovedFindingsForCategory(args.projectRoot, category.categoryId)[0];
     if (!approved) continue;
-    const claimed = transitionFindingStatus(
-      args.projectRoot,
-      category.categoryId,
-      approved.id,
-      STATUS.CLAIMED
-    );
-    if (!claimed) continue;
-    getRuntimeLogger().info({
-      event: CATEGORY_IMPLEMENTING_FILE_EVENT_RECEIVED,
-      categoryId: category.categoryId,
-      itemId: approved.id,
-    });
-    await runOnceIfNotInFlight({
-      categoryId: category.categoryId,
-      itemId: approved.id,
-      run: () =>
-        processCategoryImplementing({
-          projectRoot: args.projectRoot,
-          categoryId: category.categoryId,
-          itemId: approved.id,
-          deps: args.deps,
-        }),
-    });
-    return;
+    const releaseMutation = tryAcquireProjectMutation(args.projectRoot);
+    if (releaseMutation === null) return;
+    try {
+      const claimed = transitionFindingStatus(
+        args.projectRoot,
+        category.categoryId,
+        approved.id,
+        STATUS.CLAIMED
+      );
+      if (!claimed) continue;
+      getRuntimeLogger().info({
+        event: CATEGORY_IMPLEMENTING_FILE_EVENT_RECEIVED,
+        categoryId: category.categoryId,
+        itemId: approved.id,
+      });
+      await runOnceIfNotInFlight({
+        categoryId: category.categoryId,
+        itemId: approved.id,
+        run: () =>
+          processCategoryImplementing({
+            projectRoot: args.projectRoot,
+            categoryId: category.categoryId,
+            itemId: approved.id,
+            deps: args.deps,
+          }),
+      });
+      return;
+    } finally {
+      releaseMutation();
+    }
   }
 }
 

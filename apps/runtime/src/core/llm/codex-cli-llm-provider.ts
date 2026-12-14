@@ -72,8 +72,9 @@ function isLogicalCodexConversationId(conversationId: string): boolean {
   return conversationId.startsWith(CODEX_LOGICAL_CONVERSATION_PREFIX);
 }
 
-export function createCodexCliLlmProvider(input: {
+function createProvider(input: {
   structuredSecurity: ICodexStructuredSecurityMode;
+  mutationSecurity: ICodexStructuredSecurityMode;
 }): ILLMProvider {
   const sessionIdsByLogicalConversationId = new Map<string, string>();
 
@@ -123,7 +124,7 @@ export function createCodexCliLlmProvider(input: {
         resumeSessionId: resolveSessionId(args.resumeConversationId),
         executionMode: "force",
         outputJsonSchema: undefined,
-        securityMode: "standard",
+        securityMode: input.mutationSecurity,
         lifecycleCallbacks: toCliLifecycle(args.lifecycleCallbacks),
         requestContext: toCliRequestContext(args.requestContext),
         agentTmpDir: args.agentTmpDir,
@@ -139,4 +140,18 @@ export function createCodexCliLlmProvider(input: {
       return Promise.resolve(`${CODEX_LOGICAL_CONVERSATION_PREFIX}${randomUUID()}`);
     },
   };
+}
+
+export function createCodexCliLlmProvider(input: {
+  structuredSecurity: "standard" | "project-isolated";
+}): ILLMProvider {
+  return createProvider({
+    structuredSecurity: input.structuredSecurity,
+    mutationSecurity: "standard",
+  });
+}
+
+/** Ephemeral project-local runs without user plugins, apps, hooks, or MCP configuration. */
+export function createGoalLoopCodexCliLlmProvider(): ILLMProvider {
+  return createProvider({ structuredSecurity: "goal-loop", mutationSecurity: "goal-loop" });
 }

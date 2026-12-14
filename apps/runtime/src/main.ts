@@ -81,7 +81,10 @@ import {
   type IRepoScopeConfigLike,
 } from "./core/startup-phases.js";
 import { createLlmProvider, setLlmProvider } from "./core/llm/llm-provider-factory.js";
-import { createCodexCliLlmProvider } from "./core/llm/codex-cli-llm-provider.js";
+import {
+  createCodexCliLlmProvider,
+  createGoalLoopCodexCliLlmProvider,
+} from "./core/llm/codex-cli-llm-provider.js";
 import {
   createTranscriptFetcher,
   setTranscriptFetcher,
@@ -123,6 +126,9 @@ import { DOCUMENTATION_REFRESH_RECOVERY_COMPLETED } from "./features/documentati
 import { createNextCommitmentRunner } from "./features/next-commitment/next-commitment-runner.js";
 import { recoverInterruptedNextCommitmentRuns } from "./features/next-commitment/next-commitment-store.js";
 import { NEXT_COMMITMENT_RECOVERY_COMPLETED } from "./features/next-commitment/next-commitment-log-events.js";
+import { createCandidateRunner } from "./features/goal-loop/candidate-runner.js";
+import { verifyGoalLoopProject } from "./features/goal-loop/goal-loop-verifier.js";
+import { recoverInterruptedCandidateRuns } from "./features/goal-loop/candidate-run-store.js";
 
 const STALE_SWEEP_INTERVAL_MS = 60000;
 
@@ -215,6 +221,18 @@ async function runRuntime(): Promise<void> {
     llmProvider: createCodexCliLlmProvider({ structuredSecurity: "project-isolated" }),
     getConfiguredContextPatterns: () => repoScopeConfigRef.current?.projectContext ?? [],
     shouldContinue: () => getRuntimeState().state === "running",
+  });
+  const candidateRunner = createCandidateRunner({
+    projectRoot,
+    llmProvider: createGoalLoopCodexCliLlmProvider(),
+    getLatestCurrentCommitment: () => {
+      const current = nextCommitmentRunner.getLatestCurrent();
+      return current?.status === "recommendation" && current.result?.status === "recommendation"
+        ? { id: current.id, commitment: current.result.commitment }
+        : null;
+    },
+    getCodingRules: () => buildCursorRulesContext(projectRoot, { getSourceDocs: readSourceDocs }),
+    verify: verifyGoalLoopProject,
   });
   const continualLearningIdleByPath = new Map<string, IContinualLearningIdleState>();
   const continualLearningIntervalRef = { current: null as ReturnType<typeof setInterval> | null };
@@ -498,6 +516,10 @@ async function runRuntime(): Promise<void> {
     getLatestRun: () => nextCommitmentRunner.getLatestCurrent(),
     startRun: () => nextCommitmentRunner.start(),
   };
+  const candidateRunsDeps = {
+    list: candidateRunner.list,
+    start: candidateRunner.start,
+  };
 
   getRuntimeLogger().info({ event: RUNTIME_INIT_STARTED });
 
@@ -507,6 +529,13 @@ async function runRuntime(): Promise<void> {
     setRuntimeDb(db);
     updateRuntimeState({ phase: "migrating-db", phaseStartedAt: Date.now() });
     runSqliteMigrations(db);
+    const recoveredCandidateRuns = recoverInterruptedCandidateRuns(Date.now());
+    if (recoveredCandidateRuns > 0) {
+      getRuntimeLogger().info({
+        event: "candidate_runs_recovered",
+        recovered: recoveredCandidateRuns,
+      });
+    }
     const nextCommitmentRecovery = recoverInterruptedNextCommitmentRuns({ now: Date.now() });
     getRuntimeLogger().info({
       event: NEXT_COMMITMENT_RECOVERY_COMPLETED,
@@ -539,7 +568,8 @@ async function runRuntime(): Promise<void> {
           serverDeps,
           scanningDeps,
           documentationRefreshStatusDeps,
-          nextCommitmentDeps
+          nextCommitmentDeps,
+          candidateRunsDeps
         );
         return;
       }
@@ -555,7 +585,8 @@ async function runRuntime(): Promise<void> {
       serverDeps,
       scanningDeps,
       documentationRefreshStatusDeps,
-      nextCommitmentDeps
+      nextCommitmentDeps,
+      candidateRunsDeps
     );
     const repoScopeConfigForPhases = repoScopeConfigRef.current;
     if (repoScopeConfigForPhases === null) {

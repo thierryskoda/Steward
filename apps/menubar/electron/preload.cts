@@ -47,6 +47,10 @@ contextBridge.exposeInMainWorld("ctoBridge", {
     ipcRenderer.invoke("start_next_commitment_run", projectRoot, requestId),
   startNextCommitmentInCodex: (runId: string, requestId?: string) =>
     ipcRenderer.invoke("start_next_commitment_in_codex", runId, requestId),
+  listCandidateRuns: (projectRoot: string, requestId?: string) =>
+    ipcRenderer.invoke("list_candidate_runs", projectRoot, requestId),
+  startCandidateRun: (commitmentRunId: string, requestId?: string) =>
+    ipcRenderer.invoke("start_candidate_run", commitmentRunId, requestId),
   getRulesSnapshot: (projectRoot: string, requestId?: string) =>
     ipcRenderer.invoke("get_rules_snapshot", projectRoot, requestId),
   getConfig: (projectRoot: string, requestId?: string) =>

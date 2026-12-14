@@ -232,6 +232,30 @@ const migrations: IMigration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    name: "candidate_runs",
+    up(db) {
+      db.exec(`
+        CREATE TABLE candidate_runs (
+          id TEXT PRIMARY KEY,
+          commitment_run_id TEXT NOT NULL,
+          commitment_title TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'candidate', 'none', 'blocked', 'failed')),
+          result_json TEXT,
+          stop_reason TEXT,
+          codex_calls INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          started_at INTEGER,
+          completed_at INTEGER
+        );
+
+        CREATE UNIQUE INDEX candidate_runs_active_idx
+          ON candidate_runs ((1)) WHERE status IN ('queued', 'running');
+        CREATE INDEX candidate_runs_created_idx ON candidate_runs(created_at DESC);
+      `);
+    },
+  },
 ];
 
 export function runSqliteMigrations(db: ISqliteConnection): void {

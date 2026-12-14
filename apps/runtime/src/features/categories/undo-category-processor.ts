@@ -9,6 +9,7 @@ import {
   type IUndoResult,
 } from "@steward/contracts/schemas";
 import { getRuntimeLogger } from "../../core/logger.js";
+import { tryAcquireProjectMutation } from "../../core/project-mutation-gate.js";
 import { runWorkspaceMutationAgent } from "../../core/llm/run-workspace-mutation.agent.js";
 import {
   appendFindingActivity,
@@ -79,43 +80,51 @@ export async function processUndoCategory(args: {
   const allowedPaths = item.lastImplementationResult?.fileChanges?.map((f) => f.path) ?? [];
   const technicalPlanFallback = resolveImplementationPlan(item);
 
-  appendFindingActivity(
-    projectRoot,
-    categoryId,
-    itemId,
-    ACTIVITY_SLUG.WORKFLOW_ITEM_UNDO_REQUESTED
-  );
+  const releaseMutation = tryAcquireProjectMutation(projectRoot);
+  if (releaseMutation === null) return { ok: false };
 
-  const result = await runWorkspaceMutationAgent({
-    agent: undoCategoryAgent,
-    input: {
-      title: getItemTitle(item),
-      allowedPaths,
-      technicalPlanFallback,
-    },
-    workspace: projectRoot,
-    resumeChatId: item.workflowChatId,
-    requestContext: { categoryId, itemId },
-    deps: { cursorProjectDirFromRoot: deps.cursorProjectDirFromRoot },
-    lifecycleCallbacks: {
-      onStarted: () => {
-        appendFindingActivity(
-          projectRoot,
-          categoryId,
-          itemId,
-          ACTIVITY_SLUG.CATEGORY_UNDO_AGENT_STARTED
-        );
+  let result: Awaited<ReturnType<typeof runWorkspaceMutationAgent>>;
+  try {
+    appendFindingActivity(
+      projectRoot,
+      categoryId,
+      itemId,
+      ACTIVITY_SLUG.WORKFLOW_ITEM_UNDO_REQUESTED
+    );
+
+    result = await runWorkspaceMutationAgent({
+      agent: undoCategoryAgent,
+      input: {
+        title: getItemTitle(item),
+        allowedPaths,
+        technicalPlanFallback,
       },
-      onFinished: () => {
-        appendFindingActivity(
-          projectRoot,
-          categoryId,
-          itemId,
-          ACTIVITY_SLUG.CATEGORY_UNDO_AGENT_FINISHED
-        );
+      workspace: projectRoot,
+      resumeChatId: item.workflowChatId,
+      requestContext: { categoryId, itemId },
+      deps: { cursorProjectDirFromRoot: deps.cursorProjectDirFromRoot },
+      lifecycleCallbacks: {
+        onStarted: () => {
+          appendFindingActivity(
+            projectRoot,
+            categoryId,
+            itemId,
+            ACTIVITY_SLUG.CATEGORY_UNDO_AGENT_STARTED
+          );
+        },
+        onFinished: () => {
+          appendFindingActivity(
+            projectRoot,
+            categoryId,
+            itemId,
+            ACTIVITY_SLUG.CATEGORY_UNDO_AGENT_FINISHED
+          );
+        },
       },
-    },
-  });
+    });
+  } finally {
+    releaseMutation();
+  }
 
   if (result.outcome !== "succeeded") {
     appendFindingActivity(

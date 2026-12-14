@@ -329,6 +329,118 @@ export const NextCommitmentStatusResponseSchema = z.union([
 export type INextCommitmentRunResponse = z.infer<typeof NextCommitmentRunResponseSchema>;
 export type INextCommitmentStatusResponse = z.infer<typeof NextCommitmentStatusResponseSchema>;
 
+export const GoalLoopBlockedReasonCodeSchema = z.enum([
+  "invalid_input",
+  "invalid_project",
+  "dirty_project",
+  "not_quiet",
+  "already_running",
+  "project_changed",
+  "selector_failed",
+  "worker_failed",
+  "candidate_invalid",
+  "verification_failed",
+  "internal_error",
+]);
+export type IGoalLoopBlockedReasonCode = z.infer<typeof GoalLoopBlockedReasonCodeSchema>;
+
+export const GoalLoopResultSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("candidate"),
+      reason: z.string().min(1),
+      changedPaths: z.array(z.string().min(1)).min(1).max(20),
+      patch: z
+        .string()
+        .min(1)
+        .max(100 * 1024),
+      verificationSummary: z.string().min(1),
+    })
+    .strict(),
+  z.object({ status: z.literal("none"), reason: z.string().min(1) }).strict(),
+  z
+    .object({
+      status: z.literal("blocked"),
+      reason: z.string().min(1),
+      reasonCode: GoalLoopBlockedReasonCodeSchema,
+    })
+    .strict(),
+]);
+export type IGoalLoopResult = z.infer<typeof GoalLoopResultSchema>;
+
+export const CandidateRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "candidate",
+  "none",
+  "blocked",
+  "failed",
+]);
+
+export const CandidateRunSchema = z
+  .object({
+    id: z.string().uuid(),
+    commitmentRunId: z.string().uuid(),
+    commitmentTitle: z.string().min(1).max(160),
+    status: CandidateRunStatusSchema,
+    result: GoalLoopResultSchema.nullable(),
+    stopReason: z.string().min(1).max(1_000).nullable(),
+    codexCalls: z.number().int().nonnegative(),
+    createdAt: z.number().int().nonnegative(),
+    startedAt: z.number().int().nonnegative().nullable(),
+    completedAt: z.number().int().nonnegative().nullable(),
+  })
+  .strict()
+  .superRefine((run, context) => {
+    const hasResult =
+      run.status === "candidate" || run.status === "none" || run.status === "blocked";
+    if (hasResult && run.result?.status !== run.status) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["result"],
+        message: "Terminal result must match the run status",
+      });
+    }
+    if (!hasResult && run.result !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["result"],
+        message: "Only a completed candidate can have a result",
+      });
+    }
+    if (run.status === "failed" && run.stopReason === null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["stopReason"],
+        message: "Failed run requires a reason",
+      });
+    }
+    if (run.status !== "failed" && run.stopReason !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["stopReason"],
+        message: "Only a failed run can have a stop reason",
+      });
+    }
+    if ((hasResult || run.status === "failed") && run.completedAt === null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["completedAt"],
+        message: "Completed run requires a completion time",
+      });
+    }
+  });
+export type ICandidateRun = z.infer<typeof CandidateRunSchema>;
+
+export const CandidateRunsResponseSchema = z
+  .object({ runs: z.array(CandidateRunSchema).max(20) })
+  .strict();
+export type ICandidateRunsResponse = z.infer<typeof CandidateRunsResponseSchema>;
+
+export const StartCandidateRunBodySchema = z
+  .object({ commitmentRunId: z.string().uuid() })
+  .strict();
+
 export const ShutdownRuntimeResponseSchema = z.object({
   ok: z.literal(true),
 });

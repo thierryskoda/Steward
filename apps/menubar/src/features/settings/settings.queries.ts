@@ -8,6 +8,8 @@ import type {
   IDocumentationRefreshStatusResponse,
   INextCommitmentRunResponse,
   INextCommitmentStatusResponse,
+  ICandidateRun,
+  ICandidateRunsResponse,
   IInitializeConfigBody,
   IRulesSnapshotResponse,
   IUpdateConfigBody,
@@ -20,6 +22,8 @@ import {
   getDocumentationRefreshStatus,
   getNextCommitmentStatus,
   startNextCommitmentRun,
+  listCandidateRuns,
+  startCandidateRun,
   getLogsDir,
   getRulesSnapshot,
   initializeProjectConfig,
@@ -123,6 +127,37 @@ export function useStartNextCommitmentMutation(): UseMutationResult<
       );
       void queryClient.invalidateQueries({
         queryKey: queryKeys.settings.nextCommitment(projectRoot),
+      });
+    },
+  });
+}
+
+export function useCandidateRunsQuery(): UseQueryResult<ICandidateRunsResponse, Error> {
+  const { data: selectedRoot } = useSelectedProjectQuery();
+  const { data: runtimeStatus } = useRuntimeStatusQuery();
+  return useQuery({
+    queryKey: queryKeys.settings.candidateRuns(selectedRoot ?? "__no-project__"),
+    queryFn: () => listCandidateRuns(selectedRoot ?? ""),
+    enabled: selectedRoot != null && selectedRoot !== "" && runtimeStatus?.state === "running",
+    refetchInterval: (query) =>
+      query.state.data?.runs.some((run) => run.status === "queued" || run.status === "running")
+        ? 2_000
+        : false,
+  });
+}
+
+export function useStartCandidateRunMutation(): UseMutationResult<
+  ICandidateRun,
+  Error,
+  { projectRoot: string; commitmentRunId: string },
+  unknown
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commitmentRunId }) => startCandidateRun(commitmentRunId),
+    onSuccess: (_run, { projectRoot }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.settings.candidateRuns(projectRoot),
       });
     },
   });

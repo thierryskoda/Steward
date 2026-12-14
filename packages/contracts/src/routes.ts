@@ -39,6 +39,8 @@ const ROUTE_SPECS = {
     path: "/v1/next-commitment/runs",
     method: "post" as const,
   },
+  CANDIDATE_RUNS_LIST: { path: "/v1/candidate-runs", method: "get" as const },
+  CANDIDATE_RUNS_START: { path: "/v1/candidate-runs", method: "post" as const },
 } satisfies Record<string, IRouteSpec>;
 
 export const ROUTES = ROUTE_SPECS;

@@ -4,6 +4,7 @@
  */
 import { existsSync } from "fs";
 import { getRuntimeLogger, logError } from "../../core/logger.js";
+import { tryAcquireProjectMutation } from "../../core/project-mutation-gate.js";
 import type { ITranscriptStreamSnapshot } from "../../core/sources/transcript-ingestion-service.js";
 import { readTranscriptEntries } from "../../core/llm/agent-transcript-capture.js";
 import { runWorkspaceMutationAgent } from "../../core/llm/run-workspace-mutation.agent.js";
@@ -77,7 +78,6 @@ export async function runContinualLearningTick(
       continue;
     }
 
-    idleState.inFlight = true;
     const target = getProjectContextTargetFile(projectRoot);
     if (!target) {
       log.info({
@@ -85,7 +85,6 @@ export async function runContinualLearningTick(
         transcriptPath: path,
         projectRoot,
       });
-      idleState.inFlight = false;
       continue;
     }
     const entries = readTranscriptEntries(path);
@@ -95,7 +94,6 @@ export async function runContinualLearningTick(
         transcriptPath: path,
         transcriptSize: size,
       });
-      idleState.inFlight = false;
       index.transcripts[path] = {
         lastProcessedSize: size,
         lastProcessedAt: new Date().toISOString(),
@@ -115,6 +113,10 @@ export async function runContinualLearningTick(
         return `${e.role}: ${text}`;
       })
       .join("\n\n");
+
+    const releaseMutation = tryAcquireProjectMutation(projectRoot);
+    if (releaseMutation === null) continue;
+    idleState.inFlight = true;
 
     log.info({
       event: CONTINUAL_LEARNING_RUN_STARTED,
@@ -156,6 +158,7 @@ export async function runContinualLearningTick(
       });
     } finally {
       idleState.inFlight = false;
+      releaseMutation();
       index.transcripts[path] = {
         lastProcessedSize: size,
         lastProcessedAt: new Date().toISOString(),

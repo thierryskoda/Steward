@@ -23,6 +23,7 @@ import {
 import { MOUNTED_ROUTE_KEYS as SCANNING_MOUNTED } from "./routes/scanning.routes.js";
 import { MOUNTED_ROUTE_KEYS as DOCUMENTATION_REFRESH_MOUNTED } from "./routes/documentation-refresh.routes.js";
 import { MOUNTED_ROUTE_KEYS as NEXT_COMMITMENT_MOUNTED } from "./routes/next-commitment.routes.js";
+import { MOUNTED_ROUTE_KEYS as CANDIDATE_RUNS_MOUNTED } from "./routes/candidate-runs.routes.js";
 
 const BODY_LIMIT = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 30000;
@@ -44,6 +45,7 @@ export type ICreateExpressAppRouters = {
   scanningRouter: Router;
   documentationRefreshRouter: Router;
   nextCommitmentRouter: Router;
+  candidateRunsRouter: Router;
 };
 
 export function createExpressApp(args: {
@@ -72,6 +74,7 @@ export function createExpressApp(args: {
   app.use(createReadinessGate(args.getRuntimeStatus));
   app.use(args.routers.documentationRefreshRouter);
   app.use(args.routers.nextCommitmentRouter);
+  app.use(args.routers.candidateRunsRouter);
   app.use(args.routers.inboxRouter);
   app.use(args.routers.itemsRouter);
   app.use(args.routers.rulesRouter);
@@ -84,6 +87,7 @@ export function createExpressApp(args: {
     ...SCANNING_MOUNTED,
     ...DOCUMENTATION_REFRESH_MOUNTED,
     ...NEXT_COMMITMENT_MOUNTED,
+    ...CANDIDATE_RUNS_MOUNTED,
     ...INBOX_MOUNTED,
     ...ITEMS_MOUNTED,
     ...RULES_MOUNTED,

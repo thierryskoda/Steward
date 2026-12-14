@@ -37,7 +37,29 @@ const CODEX_CLI_PROBE_TIMEOUT_MS = 10_000;
 const validatedCodexCliCommands = new Set<string>();
 const PROJECT_REVIEW_PERMISSION_PROFILE = "steward-project-review";
 
-export type ICodexStructuredSecurityMode = "standard" | "project-isolated";
+export type ICodexStructuredSecurityMode = "standard" | "project-isolated" | "goal-loop";
+
+const GOAL_LOOP_DISABLED_FEATURES = [
+  "memories",
+  "plugins",
+  "apps",
+  "multi_agent",
+  "hooks",
+  "remote_plugin",
+  "plugin_sharing",
+  "skill_mcp_dependency_install",
+  "browser_use",
+  "browser_use_external",
+  "browser_use_full_cdp_access",
+  "computer_use",
+  "image_generation",
+  "in_app_browser",
+  "chronicle",
+  "goals",
+  "workspace_dependencies",
+  "tool_suggest",
+  "shell_snapshot",
+] as const;
 
 const PROJECT_REVIEW_FILESYSTEM_PERMISSION = '{":root"="deny"}';
 
@@ -78,6 +100,15 @@ const PROJECT_ISOLATED_ENV_KEYS = [
   "USERPROFILE",
   "APPDATA",
   "LOCALAPPDATA",
+] as const;
+
+const GOAL_LOOP_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "CODEX_HOME",
+  "SystemRoot",
+  "USERPROFILE",
+  "PATHEXT",
 ] as const;
 
 type ICodexCliProbeResult = {
@@ -158,6 +189,16 @@ export function assertCodexCliCompatibility(args: {
   if (args.securityMode === "standard") {
     if (!args.rootHelp.stdout.includes("--sandbox")) missingCapabilities.unshift("--sandbox");
     if (!args.execHelp.stdout.includes("resume")) missingCapabilities.push("exec resume");
+  } else if (args.securityMode === "goal-loop") {
+    if (!args.rootHelp.stdout.includes("--sandbox")) missingCapabilities.unshift("--sandbox");
+    if (!args.rootHelp.stdout.includes("--disable")) missingCapabilities.push("--disable");
+    if (!args.execHelp.stdout.includes("--ephemeral")) missingCapabilities.push("--ephemeral");
+    if (!args.execHelp.stdout.includes("--ignore-user-config")) {
+      missingCapabilities.push("--ignore-user-config");
+    }
+    if (!args.execHelp.stdout.includes("--ignore-rules")) {
+      missingCapabilities.push("--ignore-rules");
+    }
   } else {
     if (!args.rootHelp.stdout.includes("--config")) missingCapabilities.unshift("--config");
     if (!args.rootHelp.stdout.includes("--disable")) missingCapabilities.push("--disable");
@@ -387,6 +428,22 @@ export function buildProjectIsolatedCodexSpawnEnv(args: {
   return spawnEnv;
 }
 
+export function buildGoalLoopCodexSpawnEnv(args: {
+  sourceEnv: NodeJS.ProcessEnv;
+  agentTmpDir: string;
+}): NodeJS.ProcessEnv {
+  const spawnEnv: NodeJS.ProcessEnv = {};
+  for (const key of GOAL_LOOP_ENV_KEYS) {
+    const value = args.sourceEnv[key];
+    if (value !== undefined) spawnEnv[key] = value;
+  }
+  spawnEnv.CTO_AGENT_TMP_DIR = args.agentTmpDir;
+  spawnEnv.TMPDIR = args.agentTmpDir;
+  spawnEnv.TMP = args.agentTmpDir;
+  spawnEnv.TEMP = args.agentTmpDir;
+  return spawnEnv;
+}
+
 export function buildCodexCliArgs(input: IBuildCodexCliArgsInput): {
   spawnArgs: string[];
   logArgs: string[];
@@ -408,11 +465,23 @@ export function buildCodexCliArgs(input: IBuildCodexCliArgsInput): {
       { reason: "read_only_mcp_standard_mode_not_allowed" }
     );
   }
+  if (securityMode === "goal-loop" && readOnlyMcpServer !== undefined) {
+    throw new AppError("Goal-loop Codex runs cannot mount an MCP server.", ERR_AGENT_CLI_CONTRACT, {
+      reason: "goal_loop_mcp_not_allowed",
+    });
+  }
   if (securityMode === "project-isolated" && resumeSessionId !== undefined) {
     throw new AppError(
       "Project-isolated Codex review cannot resume a persisted session.",
       ERR_AGENT_CLI_CONTRACT,
       { reason: "project_isolated_resume_not_allowed" }
+    );
+  }
+  if (securityMode === "goal-loop" && resumeSessionId !== undefined) {
+    throw new AppError(
+      "Goal-loop Codex runs cannot resume a persisted session.",
+      ERR_AGENT_CLI_CONTRACT,
+      { reason: "goal_loop_resume_not_allowed" }
     );
   }
   if (securityMode === "project-isolated" && executionMode !== "ask") {
@@ -436,13 +505,21 @@ export function buildCodexCliArgs(input: IBuildCodexCliArgsInput): {
   const sandbox = executionMode === "ask" ? "read-only" : "workspace-write";
   const modelArgs = model === "auto" ? [] : ["--model", model];
   const securityArgs =
-    securityMode === "standard"
-      ? ["--sandbox", sandbox]
-      : buildProjectIsolatedSecurityArgs(readOnlyMcpServer);
+    securityMode === "project-isolated"
+      ? buildProjectIsolatedSecurityArgs(readOnlyMcpServer)
+      : [
+          "--sandbox",
+          sandbox,
+          ...(securityMode === "goal-loop"
+            ? GOAL_LOOP_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature])
+            : []),
+        ];
   const isolatedExecArgs =
     securityMode === "project-isolated"
       ? ["--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"]
-      : [];
+      : securityMode === "goal-loop"
+        ? ["--ephemeral", "--ignore-user-config", "--ignore-rules"]
+        : [];
   const baseArgs = [
     "--cd",
     workspace,
@@ -717,6 +794,17 @@ export function executeCodexCliProcess(
       { reason: "missing_project_isolated_agent_tmp_dir" }
     );
   }
+  let goalLoopSpawnEnv: NodeJS.ProcessEnv | undefined;
+  if (securityMode === "goal-loop") {
+    if (agentTmpDir === undefined) {
+      throw new AppError(
+        "Goal-loop Codex runs require a run-scoped temporary directory.",
+        ERR_AGENT_CLI_CONTRACT,
+        { reason: "missing_goal_loop_agent_tmp_dir" }
+      );
+    }
+    goalLoopSpawnEnv = buildGoalLoopCodexSpawnEnv({ sourceEnv: process.env, agentTmpDir });
+  }
   const outputSchemaPath = writeCodexOutputSchema({ outputJsonSchema, agentTmpDir });
   const { spawnArgs, logArgs } = buildCodexCliArgs({
     prompt,
@@ -758,9 +846,11 @@ export function executeCodexCliProcess(
               agentTmpDir,
               isolatedCodexHome: isolatedCodexHome ?? "",
             })
-          : agentTmpDir
-            ? { ...process.env, CTO_AGENT_TMP_DIR: agentTmpDir }
-            : undefined;
+          : securityMode === "goal-loop"
+            ? goalLoopSpawnEnv
+            : agentTmpDir
+              ? { ...process.env, CTO_AGENT_TMP_DIR: agentTmpDir }
+              : undefined;
       proc = nodeSpawn(codexCliCommand, spawnArgs, {
         stdio: ["ignore", "pipe", "pipe"],
         shell: false,

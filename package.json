@@ -22,6 +22,8 @@
     "agent:contract": "pnpm --filter @steward/runtime agent-cli-contract",
     "agent:probe": "pnpm --filter @steward/runtime agent-cli-probe",
     "agent:probe:next-commitment": "pnpm --filter @steward/runtime agent-cli-probe:next-commitment",
+    "goal-loop": "pnpm --filter @steward/runtime goal-loop",
+    "goal-loop:grocery": "pnpm --filter @steward/runtime goal-loop:grocery",
     "e2e:documentation-live": "pnpm --filter @steward/runtime e2e:documentation-live",
     "agent:contract:cursor": "pnpm --filter @steward/runtime cursor-agent-cli-contract",
     "agent:probe:cursor": "pnpm --filter @steward/runtime cursor-agent-cli-probe",

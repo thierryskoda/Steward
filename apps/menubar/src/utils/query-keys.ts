@@ -55,6 +55,11 @@ export const queryKeys = {
       "next-commitment",
       projectRoot,
     ],
+    candidateRuns: (projectRoot: string): readonly ["settings", "candidate-runs", string] => [
+      "settings",
+      "candidate-runs",
+      projectRoot,
+    ],
     logsDir: (): readonly ["settings", "logs-dir"] => ["settings", "logs-dir"],
     rulesSnapshot: (projectRoot: string): readonly ["settings", "rules-snapshot", string] => [
       "settings",

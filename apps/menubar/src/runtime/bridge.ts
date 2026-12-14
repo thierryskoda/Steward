@@ -9,6 +9,8 @@ import type {
   IDocumentationRefreshStatusResponse,
   INextCommitmentRunResponse,
   INextCommitmentStatusResponse,
+  ICandidateRun,
+  ICandidateRunsResponse,
   IInboxFindingItem,
   IInitializeConfigBody,
   IInboxRuleItem,
@@ -214,6 +216,23 @@ export function startNextCommitmentInCodex(runId: string): Promise<ICodexTaskSub
     metadata: { runId },
     run: (requestId) =>
       getBridge().startNextCommitmentInCodex(runId, requestId).catch(normalizeIpcError),
+  });
+}
+
+export function listCandidateRuns(projectRoot: string): Promise<ICandidateRunsResponse> {
+  return runIpcOperation({
+    operation: "candidate_runs_list",
+    run: (requestId) =>
+      getBridge().listCandidateRuns(projectRoot, requestId).catch(normalizeIpcError),
+  });
+}
+
+export function startCandidateRun(commitmentRunId: string): Promise<ICandidateRun> {
+  return runIpcOperation({
+    operation: "candidate_run_start",
+    metadata: { commitmentRunId },
+    run: (requestId) =>
+      getBridge().startCandidateRun(commitmentRunId, requestId).catch(normalizeIpcError),
   });
 }
 
