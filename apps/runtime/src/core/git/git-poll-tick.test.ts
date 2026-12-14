@@ -65,6 +65,7 @@ function defaultDeps(
 describe("createGitPoller", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: 0 });
+    defaultEnv.CTO_REGENERATE_CONFIG_ON_GIT_POLL = false;
     vi.mocked(mockLogger.info).mockClear();
     vi.mocked(collectGitSnapshot).mockReturnValue(STABLE_SNAPSHOT);
   });
@@ -129,6 +130,45 @@ describe("createGitPoller", () => {
     await vi.runAllTimersAsync();
     assert.strictEqual(reactiveRuns.length, 1, "reactive not run again for same hash");
     assert.strictEqual(proactiveRuns.length, 2, "proactive still runs every 60s");
+  });
+
+  it("regenerates the exclude config once per structural snapshot, even when proactive work recurs", async () => {
+    defaultEnv.CTO_REGENERATE_CONFIG_ON_GIT_POLL = true;
+    const structuralSnapshot: IGitSnapshot = {
+      hash: "structural-change-1",
+      headSha: "abc",
+      entries: [{ path: ".gitignore", status: "M", contentFingerprint: "first" }],
+    };
+    vi.mocked(collectGitSnapshot).mockReturnValue(structuralSnapshot);
+    const excludeRuns: boolean[] = [];
+    const poller = createGitPoller(
+      defaultDeps({
+        onTick: async (args) => {
+          excludeRuns.push(args.shouldRegenExclude);
+        },
+      })
+    );
+
+    poller.tickNow();
+    vi.advanceTimersByTime(60_000);
+    poller.tickNow();
+    await vi.runAllTimersAsync();
+
+    vi.advanceTimersByTime(60_000);
+    poller.tickNow();
+    await vi.runAllTimersAsync();
+    assert.deepStrictEqual(excludeRuns, [true, false]);
+
+    vi.mocked(collectGitSnapshot).mockReturnValue({
+      ...structuralSnapshot,
+      hash: "structural-change-2",
+      entries: [{ path: ".gitignore", status: "M", contentFingerprint: "second" }],
+    });
+    poller.tickNow();
+    vi.advanceTimersByTime(60_000);
+    poller.tickNow();
+    await vi.runAllTimersAsync();
+    assert.deepStrictEqual(excludeRuns, [true, false, true]);
   });
 
   it("emits one immutable raw change batch before generic consumer filtering", async () => {

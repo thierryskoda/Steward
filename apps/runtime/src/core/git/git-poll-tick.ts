@@ -66,6 +66,7 @@ type IGitPollerState = {
   lastSeenHash: string | null;
   lastChangedAt: number;
   lastProcessedHashForReactive: string | null;
+  lastProcessedHashForExclude: string | null;
   lastProactiveRunAt: number;
   inFlight: boolean;
   pendingHash: string | null;
@@ -150,7 +151,9 @@ function runGitPollerTick(state: IGitPollerState, deps: IGitPollerDeps): void {
   const genericChangedPaths = delta.map((file) => file.path);
   const snapshotEntries = snapshot.entries;
   const shouldRegenExclude =
-    loadEnv().CTO_REGENERATE_CONFIG_ON_GIT_POLL && hasScopeStructureChanges(snapshotEntries);
+    loadEnv().CTO_REGENERATE_CONFIG_ON_GIT_POLL &&
+    snapshot.hash !== state.lastProcessedHashForExclude &&
+    hasScopeStructureChanges(snapshotEntries);
 
   const hasReactiveWork =
     genericChangedPaths.length > 0 && snapshot.hash !== state.lastProcessedHashForReactive;
@@ -209,6 +212,7 @@ async function runGitPollerTickWork(
       hasProactiveWork,
     });
     if (hasReactiveWork) state.lastProcessedHashForReactive = changeBatch.fingerprint;
+    if (shouldRegenExclude) state.lastProcessedHashForExclude = changeBatch.fingerprint;
     if (hasProactiveWork) state.lastProactiveRunAt = Date.now();
   } finally {
     state.inFlight = false;
@@ -242,6 +246,7 @@ export function createGitPoller(deps: IGitPollerDeps): IGitPoller {
     lastSeenHash: null,
     lastChangedAt: 0,
     lastProcessedHashForReactive: null,
+    lastProcessedHashForExclude: null,
     lastProactiveRunAt: 0,
     inFlight: false,
     pendingHash: null,
